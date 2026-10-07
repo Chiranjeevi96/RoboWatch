@@ -52,7 +52,7 @@ class Fleet:
 if __name__ == "__main__":
     random.seed(42)
     fleet = Fleet()
-    for label in ["R1", "R2", "R3"]:
+    for label in ["R1", "R2", "R3", "R4"]:
         fleet.add_robot(label)
 
     for _ in range(3):  # three rounds of reports
@@ -60,4 +60,6 @@ if __name__ == "__main__":
             robot.report_reading()
 
     print(fleet.current_status("R2"))
-    print("Low battery (<30):", fleet.low_battery_robots(30))
+    limit = 50
+    print(f"Low battery (<{limit}):", fleet.low_battery_robots(limit))
+    
