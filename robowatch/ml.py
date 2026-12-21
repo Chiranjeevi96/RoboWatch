@@ -14,13 +14,13 @@ How it works, in short (unsupervised learning):
 Why EllipticEnvelope? On simulated fleet data I measured four models at the
 same false-alarm rate (about 0.25 per 200 readings):
     Isolation Forest   caught 10% of sudden battery drains
-    Local Outlier Fct  caught 100% of drains but only 19% of +13 C spikes
-    One-Class SVM      caught most faults, but at its own default setting
-                       it raised 11 to 57 false alarms per 200 readings
-    Elliptic Envelope  caught 100% of drains, 87% of +13 C spikes, 100% of
+    Local Outlier Fct  caught 100% of drains but only 26% of +13 C spikes
+    One-Class SVM      caught most faults, but at its own boundary it raised
+                       57 false alarms per 200 readings when asked for 0.4
+    Elliptic Envelope  caught 100% of drains, 86% of +13 C spikes, 100% of
                        temperature+battery combinations; and its strictness
                        setting predicts the real false-alarm rate
-The measuring scripts are described in the README. With less than about 500
+Run compare_models.py to reproduce these numbers. With less than about 500
 rows of history it is unstable, so we ask for MIN_TRAINING_ROWS.
 """
 import logging
