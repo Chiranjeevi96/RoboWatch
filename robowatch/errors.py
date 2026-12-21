@@ -19,3 +19,28 @@ class NoReadingsError(RoboWatchError):
 
 class InvalidReadingError(RoboWatchError):
     """A reading is not a sensible number (wrong type or out of range)."""
+
+
+class InvalidUsernameError(RoboWatchError):
+    """A username has the wrong length or contains forbidden characters."""
+
+
+class WeakPasswordError(RoboWatchError):
+    """A password does not meet the minimum rules."""
+
+
+class DuplicateUserError(RoboWatchError):
+    """A user with that name already exists."""
+
+
+class AuthenticationError(RoboWatchError):
+    """Login failed. The message never says whether the name or password
+    was wrong, so an attacker cannot use it to find real usernames."""
+
+
+class AccountLockedError(AuthenticationError):
+    """Too many wrong passwords: the account is locked."""
+
+
+class InvalidRoleError(RoboWatchError):
+    """A role name is not one of the roles RoboWatch knows."""

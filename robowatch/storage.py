@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from robowatch.alerts import Alert
+from robowatch.errors import DuplicateUserError
 from robowatch.models import Fleet, Reading
 
 logger = logging.getLogger(__name__)
@@ -39,10 +40,27 @@ CREATE TABLE IF NOT EXISTS activity_log (
     action    TEXT NOT NULL,
     details   TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT    NOT NULL,
+    role          TEXT    NOT NULL DEFAULT 'operator',
+    failed_logins INTEGER NOT NULL DEFAULT 0,
+    locked        INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT    NOT NULL
+);
 """
 
 ActivityEntry = namedtuple("ActivityEntry",
                            "id timestamp actor action details")
+# A user as the rest of the program sees it. The password hash is not in
+# here on purpose: it can only be fetched by get_password_hash().
+User = namedtuple("User",
+                  "id username role failed_logins locked created_at")
+
+
+def _utc_now_text():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class Storage:
@@ -124,8 +142,7 @@ class Storage:
     def log_activity(self, actor, action, details="", timestamp=None):
         """Record who did what, and when (UTC). Entries are only ever added."""
         if timestamp is None:
-            timestamp = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%d %H:%M:%S")
+            timestamp = _utc_now_text()
         self._write(
             "INSERT INTO activity_log (timestamp, actor, action, details) "
             "VALUES (?, ?, ?, ?)",
@@ -151,6 +168,61 @@ class Storage:
             params.append(limit)
         rows = self.conn.execute(sql, params).fetchall()
         return [ActivityEntry(*row) for row in rows]
+
+    def add_user(self, username, password_hash, role, created_at=None):
+        """Save a new user. Raises DuplicateUserError if the name is taken
+        (names are compared ignoring upper/lower case)."""
+        try:
+            self._write(
+                "INSERT INTO users (username, password_hash, role, "
+                "created_at) VALUES (?, ?, ?, ?)",
+                (username, password_hash, role,
+                 created_at or _utc_now_text()))
+        except sqlite3.IntegrityError:
+            raise DuplicateUserError(
+                f"user {username!r} already exists") from None
+
+    def get_user(self, username):
+        """The user with this name (any letter case), or None."""
+        row = self.conn.execute(
+            "SELECT id, username, role, failed_logins, locked, created_at "
+            "FROM users WHERE username = ?", (username,)).fetchone()
+        return self._user_from_row(row)
+
+    def get_password_hash(self, username):
+        row = self.conn.execute(
+            "SELECT password_hash FROM users WHERE username = ?",
+            (username,)).fetchone()
+        return row[0] if row else None
+
+    def list_users(self):
+        rows = self.conn.execute(
+            "SELECT id, username, role, failed_logins, locked, created_at "
+            "FROM users ORDER BY username").fetchall()
+        return [self._user_from_row(row) for row in rows]
+
+    def record_failed_login(self, username):
+        """Count one more wrong password. Returns the new total."""
+        self._write("UPDATE users SET failed_logins = failed_logins + 1 "
+                    "WHERE username = ?", (username,))
+        return self.get_user(username).failed_logins
+
+    def reset_failed_logins(self, username):
+        self._write("UPDATE users SET failed_logins = 0 "
+                    "WHERE username = ?", (username,))
+
+    def set_locked(self, username, locked):
+        """Lock or unlock an account. Unlocking also clears the counter."""
+        self._write("UPDATE users SET locked = ?, "
+                    "failed_logins = CASE WHEN ? THEN failed_logins "
+                    "ELSE 0 END WHERE username = ?",
+                    (int(locked), int(locked), username))
+
+    @staticmethod
+    def _user_from_row(row):
+        if row is None:
+            return None
+        return User(row[0], row[1], row[2], row[3], bool(row[4]), row[5])
 
     def robot_labels(self):
         rows = self.conn.execute(
