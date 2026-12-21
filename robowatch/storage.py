@@ -1,10 +1,15 @@
 """Save RoboWatch data to a SQLite database and load it back."""
+import logging
 import sqlite3
+from collections import namedtuple
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from robowatch.alerts import Alert
 from robowatch.models import Fleet, Reading
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS robots (
@@ -27,11 +32,21 @@ CREATE TABLE IF NOT EXISTS alerts (
     message     TEXT    NOT NULL,
     timestamp   TEXT    NOT NULL
 );
+CREATE TABLE IF NOT EXISTS activity_log (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    actor     TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    details   TEXT NOT NULL DEFAULT ''
+);
 """
+
+ActivityEntry = namedtuple("ActivityEntry",
+                           "id timestamp actor action details")
 
 
 class Storage:
-    """A SQLite database holding robots, readings and alerts.
+    """A SQLite database holding robots, readings, alerts and activity.
 
     Every value goes into the SQL through a `?` placeholder, never by
     pasting text into the query. That is what stops SQL injection.
@@ -44,6 +59,7 @@ class Storage:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
         self._depth = 0
+        logger.info("Opened database %s", path)
 
     def close(self):
         self.conn.close()
@@ -67,6 +83,9 @@ class Storage:
         try:
             with self.conn:
                 yield
+        except Exception:
+            logger.exception("Transaction rolled back")
+            raise
         finally:
             self._depth = 0
 
@@ -101,6 +120,37 @@ class Storage:
             "VALUES (?, ?, ?, ?, ?)",
             (alert.robot_label, alert.kind, alert.severity, alert.message,
              alert.timestamp))
+
+    def log_activity(self, actor, action, details="", timestamp=None):
+        """Record who did what, and when (UTC). Entries are only ever added."""
+        if timestamp is None:
+            timestamp = datetime.now(timezone.utc).strftime(
+                "%Y-%m-%d %H:%M:%S")
+        self._write(
+            "INSERT INTO activity_log (timestamp, actor, action, details) "
+            "VALUES (?, ?, ?, ?)",
+            (timestamp, actor, action, details))
+
+    def get_activity(self, actor=None, action=None, limit=None):
+        """Activity entries, newest first. Optionally filtered."""
+        sql = ("SELECT id, timestamp, actor, action, details "
+               "FROM activity_log")
+        conditions = []
+        params = []
+        if actor is not None:
+            conditions.append("actor = ?")
+            params.append(actor)
+        if action is not None:
+            conditions.append("action = ?")
+            params.append(action)
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        sql += " ORDER BY id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = self.conn.execute(sql, params).fetchall()
+        return [ActivityEntry(*row) for row in rows]
 
     def robot_labels(self):
         rows = self.conn.execute(

@@ -1,7 +1,12 @@
 """Detect abnormal readings and keep the most urgent alert first."""
 import heapq
 import itertools
+import logging
 from statistics import mean, stdev
+
+from robowatch.errors import InvalidReadingError, UnknownRobotError
+
+logger = logging.getLogger(__name__)
 
 # Severity levels: a bigger number is more urgent.
 WARNING = 1
@@ -21,6 +26,8 @@ BATTERY_CRITICAL = 10
 Z_LIMIT = 3.5       # how many standard deviations counts as unusual
 MIN_HISTORY = 15    # need at least this many past readings to judge
 WINDOW = 50         # only look at the most recent readings
+
+SYSTEM = "system"   # the actor recorded for automatic actions
 
 
 class Alert:
@@ -127,22 +134,43 @@ class Monitor:
         self.queue = AlertQueue()
         self.history = []   # every alert ever raised, in order
 
+    def add_robot(self, label, actor=SYSTEM):
+        """Add a robot to the fleet (and the database), and log who did it."""
+        robot = self.fleet.add_robot(label)
+        if self.storage is not None:
+            with self.storage.transaction():
+                self.storage.add_robot(label)
+                self.storage.log_activity(actor, "robot_added", label)
+        logger.info("Robot %s added by %s", label, actor)
+        return robot
+
     def report(self, label, temperature=None, battery_level=None,
                timestamp=None):
         """Have a robot report a reading, check it, queue any alerts."""
-        robot = self.fleet.robots[label]
-        # Judge the new reading against the history BEFORE it is added,
-        # so the reading is not compared with itself.
-        past = [r.temperature for r in robot.readings][-WINDOW:]
-        reading = robot.report_reading(temperature, battery_level, timestamp)
+        try:
+            robot = self.fleet.get_robot(label)
+            # Judge the new reading against the history BEFORE it is added,
+            # so the reading is not compared with itself.
+            past = [r.temperature for r in robot.readings][-WINDOW:]
+            reading = robot.report_reading(temperature, battery_level,
+                                           timestamp)
+        except (UnknownRobotError, InvalidReadingError) as error:
+            logger.warning("Rejected a report for %r: %s", label, error)
+            raise
         alerts = check_reading(label, reading, past)
         for alert in alerts:
             self.queue.push(alert)
             self.history.append(alert)
+            level = logging.WARNING if alert.severity == CRITICAL \
+                else logging.INFO
+            logger.log(level, "Alert %s", alert)
         if self.storage is not None:
-            # The reading and its alerts are saved together or not at all.
+            # The reading, its alerts and the activity log entries are
+            # saved together or not at all.
             with self.storage.transaction():
                 self.storage.save_reading(label, reading)
                 for alert in alerts:
                     self.storage.save_alert(alert)
+                    self.storage.log_activity(SYSTEM, "alert_raised",
+                                              str(alert))
         return alerts
