@@ -57,3 +57,7 @@ class UnknownUserError(RoboWatchError):
 class LastAdminError(RoboWatchError):
     """The last remaining admin cannot be demoted (nobody could manage
     users afterwards)."""
+
+
+class TrainingDataError(RoboWatchError):
+    """There is not enough (or not usable) history to train the model."""

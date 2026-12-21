@@ -128,9 +128,10 @@ class AlertQueue:
 class Monitor:
     """Watches a fleet: every new reading is checked and alerts are queued."""
 
-    def __init__(self, fleet, storage=None):
+    def __init__(self, fleet, storage=None, model=None):
         self.fleet = fleet
         self.storage = storage      # optional: where to save everything
+        self.model = model          # optional: robowatch.ml.AnomalyModel
         self.queue = AlertQueue()
         self.history = []   # every alert ever raised, in order
 
@@ -152,12 +153,19 @@ class Monitor:
             # Judge the new reading against the history BEFORE it is added,
             # so the reading is not compared with itself.
             past = [r.temperature for r in robot.readings][-WINDOW:]
+            previous = robot.readings[-1] if robot.readings else None
             reading = robot.report_reading(temperature, battery_level,
                                            timestamp)
         except (UnknownRobotError, InvalidReadingError) as error:
             logger.warning("Rejected a report for %r: %s", label, error)
             raise
         alerts = check_reading(label, reading, past)
+        if not alerts:
+            # The rules found nothing. Let the model look for the unusual
+            # patterns the rules cannot see. (When a rule has already fired,
+            # the model adds nothing: that would be a second alert for the
+            # same problem.)
+            alerts = self._ask_model(label, previous, reading)
         for alert in alerts:
             self.queue.push(alert)
             self.history.append(alert)
@@ -174,3 +182,16 @@ class Monitor:
                     self.storage.log_activity(SYSTEM, "alert_raised",
                                               str(alert))
         return alerts
+
+    def _ask_model(self, label, previous, reading):
+        """The model's alerts for one reading. A broken model must never
+        stop the monitoring, so any failure is logged and ignored."""
+        if self.model is None:
+            return []
+        try:
+            alert = self.model.check(label, previous, reading)
+        except Exception:
+            logger.exception("Anomaly model failed; continuing with the "
+                             "rules only")
+            return []
+        return [alert] if alert is not None else []
