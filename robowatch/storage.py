@@ -1,0 +1,155 @@
+"""Save RoboWatch data to a SQLite database and load it back."""
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from robowatch.alerts import Alert
+from robowatch.models import Fleet, Reading
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS robots (
+    label TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS readings (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    robot_label   TEXT    NOT NULL REFERENCES robots(label),
+    temperature   REAL    NOT NULL,
+    battery_level INTEGER NOT NULL,
+    timestamp     TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_readings_robot
+    ON readings (robot_label, id);
+CREATE TABLE IF NOT EXISTS alerts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    robot_label TEXT    NOT NULL REFERENCES robots(label),
+    kind        TEXT    NOT NULL,
+    severity    INTEGER NOT NULL,
+    message     TEXT    NOT NULL,
+    timestamp   TEXT    NOT NULL
+);
+"""
+
+
+class Storage:
+    """A SQLite database holding robots, readings and alerts.
+
+    Every value goes into the SQL through a `?` placeholder, never by
+    pasting text into the query. That is what stops SQL injection.
+    """
+
+    def __init__(self, path=":memory:"):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(path)
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.executescript(SCHEMA)
+        self._depth = 0
+
+    def close(self):
+        self.conn.close()
+
+    @contextmanager
+    def transaction(self):
+        """Group several saves into one all-or-nothing commit.
+
+        Nothing is final until the block ends. If an error happens inside,
+        every save in the block is undone. Blocks can be nested: an inner
+        block simply joins the outer one.
+        """
+        if self._depth > 0:
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+            return
+        self._depth = 1
+        try:
+            with self.conn:
+                yield
+        finally:
+            self._depth = 0
+
+    def _write(self, sql, params=()):
+        if self._depth > 0:
+            self.conn.execute(sql, params)
+        else:
+            with self.conn:     # commits on success, undoes on error
+                self.conn.execute(sql, params)
+
+    def _ensure_robot(self, label):
+        self._write("INSERT OR IGNORE INTO robots (label) VALUES (?)",
+                    (label,))
+
+    def add_robot(self, label):
+        self._ensure_robot(label)
+
+    def save_reading(self, label, reading):
+        self._ensure_robot(label)
+        self._write(
+            "INSERT INTO readings "
+            "(robot_label, temperature, battery_level, timestamp) "
+            "VALUES (?, ?, ?, ?)",
+            (label, reading.temperature, reading.battery_level,
+             reading.timestamp))
+
+    def save_alert(self, alert):
+        self._ensure_robot(alert.robot_label)
+        self._write(
+            "INSERT INTO alerts "
+            "(robot_label, kind, severity, message, timestamp) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (alert.robot_label, alert.kind, alert.severity, alert.message,
+             alert.timestamp))
+
+    def robot_labels(self):
+        rows = self.conn.execute(
+            "SELECT label FROM robots ORDER BY label").fetchall()
+        return [row[0] for row in rows]
+
+    def get_readings(self, label, limit=None):
+        """Readings of one robot, oldest first.
+
+        With `limit`, only the most recent `limit` readings (still returned
+        oldest first).
+        """
+        columns = "SELECT temperature, battery_level, timestamp FROM readings"
+        if limit is None:
+            rows = self.conn.execute(
+                columns + " WHERE robot_label = ? ORDER BY id",
+                (label,)).fetchall()
+        else:
+            rows = self.conn.execute(
+                columns + " WHERE robot_label = ? ORDER BY id DESC LIMIT ?",
+                (label, limit)).fetchall()
+            rows.reverse()
+        return [Reading(*row) for row in rows]
+
+    def get_alerts(self, label=None, limit=None):
+        """Saved alerts, newest first. Optionally one robot and/or a count."""
+        sql = ("SELECT robot_label, kind, severity, message, timestamp "
+               "FROM alerts")
+        params = []
+        if label is not None:
+            sql += " WHERE robot_label = ?"
+            params.append(label)
+        sql += " ORDER BY id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = self.conn.execute(sql, params).fetchall()
+        return [Alert(*row) for row in rows]
+
+    def count_readings(self):
+        return self.conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
+
+    def count_alerts(self):
+        return self.conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
+
+    def load_fleet(self):
+        """Rebuild a Fleet, with every robot's readings, from the database."""
+        fleet = Fleet()
+        for label in self.robot_labels():
+            fleet.add_robot(label)
+            fleet.robots[label].readings = self.get_readings(label)
+        return fleet

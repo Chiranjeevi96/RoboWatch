@@ -121,8 +121,9 @@ class AlertQueue:
 class Monitor:
     """Watches a fleet: every new reading is checked and alerts are queued."""
 
-    def __init__(self, fleet):
+    def __init__(self, fleet, storage=None):
         self.fleet = fleet
+        self.storage = storage      # optional: where to save everything
         self.queue = AlertQueue()
         self.history = []   # every alert ever raised, in order
 
@@ -138,4 +139,10 @@ class Monitor:
         for alert in alerts:
             self.queue.push(alert)
             self.history.append(alert)
+        if self.storage is not None:
+            # The reading and its alerts are saved together or not at all.
+            with self.storage.transaction():
+                self.storage.save_reading(label, reading)
+                for alert in alerts:
+                    self.storage.save_alert(alert)
         return alerts
