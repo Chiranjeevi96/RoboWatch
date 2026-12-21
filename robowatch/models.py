@@ -1,6 +1,7 @@
-   # RoboWatch: robot fleet health monitor
+"""Core RoboWatch classes: Reading, Robot and Fleet."""
 import random
 from datetime import datetime
+
 
 class Reading:
     """One report from one robot at one moment."""
@@ -14,6 +15,7 @@ class Reading:
         return (f"{self.timestamp} | temp: {self.temperature} C | "
                 f"battery: {self.battery_level}%")
 
+
 class Robot:
     """A robot that keeps its full history of readings."""
 
@@ -21,20 +23,32 @@ class Robot:
         self.label = label
         self.readings = []
 
-    def report_reading(self):
-        temperature = round(random.uniform(20, 90), 1)
-        battery_level = random.randint(0, 100)
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        self.readings.append(Reading(temperature, battery_level, timestamp))
+    def report_reading(self, temperature=None, battery_level=None,
+                       timestamp=None):
+        """Add a new reading to the history and return it.
+
+        With no arguments the robot simulates its own sensors. Passing
+        values lets other code (tests, the simulation) supply known data.
+        """
+        if temperature is None:
+            temperature = round(random.uniform(20, 90), 1)
+        if battery_level is None:
+            battery_level = random.randint(0, 100)
+        if timestamp is None:
+            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        reading = Reading(temperature, battery_level, timestamp)
+        self.readings.append(reading)
+        return reading
 
     def current_status(self):
         return self.readings[-1]
+
 
 class Fleet:
     """All robots in the factory, found by label."""
 
     def __init__(self):
-        self.robots ={}
+        self.robots = {}
 
     def add_robot(self, label):
         self.robots[label] = Robot(label)
@@ -48,18 +62,3 @@ class Fleet:
             if robot.current_status().battery_level < limit:
                 low.append(label)
         return low
-
-if __name__ == "__main__":
-    random.seed(42)
-    fleet = Fleet()
-    for label in ["R1", "R2", "R3", "R4"]:
-        fleet.add_robot(label)
-
-    for _ in range(3):  # three rounds of reports
-        for robot in fleet.robots.values():
-            robot.report_reading()
-
-    print(fleet.current_status("R2"))
-    limit = 50
-    print(f"Low battery (<{limit}):", fleet.low_battery_robots(limit))
-    
