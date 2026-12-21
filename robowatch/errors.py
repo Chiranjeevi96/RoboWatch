@@ -44,3 +44,16 @@ class AccountLockedError(AuthenticationError):
 
 class InvalidRoleError(RoboWatchError):
     """A role name is not one of the roles RoboWatch knows."""
+
+
+class PermissionDeniedError(RoboWatchError):
+    """The logged-in user's role does not allow this action."""
+
+
+class UnknownUserError(RoboWatchError):
+    """No user with that name exists."""
+
+
+class LastAdminError(RoboWatchError):
+    """The last remaining admin cannot be demoted (nobody could manage
+    users afterwards)."""

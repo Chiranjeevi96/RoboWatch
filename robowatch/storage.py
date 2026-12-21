@@ -40,6 +40,16 @@ CREATE TABLE IF NOT EXISTS activity_log (
     action    TEXT NOT NULL,
     details   TEXT NOT NULL DEFAULT ''
 );
+CREATE TRIGGER IF NOT EXISTS activity_log_no_update
+BEFORE UPDATE ON activity_log
+BEGIN
+    SELECT RAISE(ABORT, 'the activity log is append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS activity_log_no_delete
+BEFORE DELETE ON activity_log
+BEGIN
+    SELECT RAISE(ABORT, 'the activity log is append-only');
+END;
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
@@ -140,7 +150,11 @@ class Storage:
              alert.timestamp))
 
     def log_activity(self, actor, action, details="", timestamp=None):
-        """Record who did what, and when (UTC). Entries are only ever added."""
+        """Record who did what, and when (UTC).
+
+        Entries are only ever added: the database itself refuses to change
+        or delete them (see the triggers in SCHEMA).
+        """
         if timestamp is None:
             timestamp = _utc_now_text()
         self._write(
@@ -217,6 +231,15 @@ class Storage:
                     "failed_logins = CASE WHEN ? THEN failed_logins "
                     "ELSE 0 END WHERE username = ?",
                     (int(locked), int(locked), username))
+
+    def set_role(self, username, role):
+        self._write("UPDATE users SET role = ? WHERE username = ?",
+                    (role, username))
+
+    def count_users_with_role(self, role):
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM users WHERE role = ?",
+            (role,)).fetchone()[0]
 
     @staticmethod
     def _user_from_row(row):
