@@ -78,6 +78,20 @@ in, then use the **Users** page to add operators.
 To start over with fresh demo data, stop the dashboard and run
 `python seed_demo.py --fresh`. This also deletes the users.
 
+## If something goes wrong on Windows
+
+- **`python` is not recognized.** Python is installed but its folder is not
+  on your PATH. Install Python from <https://www.python.org/downloads/> with
+  "Add python.exe to PATH" ticked, or try `py -m venv venv` instead of
+  `python -m venv venv`. Then open a new terminal.
+- **"Running scripts is disabled on this system"** when you activate the
+  environment. PowerShell blocks script files by default. Run this once, then
+  activate again:
+  `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`
+- **`pytest` or `streamlit` is not recognized.** The environment is not
+  active. The prompt should start with `(venv)`; if it does not, run
+  `.\venv\Scripts\Activate.ps1` again.
+
 ## Tests
 
 ```powershell
